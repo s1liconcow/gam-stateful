@@ -7,5 +7,7 @@ dist/
 .verify/
 .workspace/
 /workspace.json
+/workspace.yaml
+/workspace.yml
 *.bak
 *.wsplan

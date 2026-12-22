@@ -1,0 +1,11 @@
+groups:
+  security@example.org:
+    name: Security engineering
+    description: Team announcements
+    settings:
+      allowExternalMembers: false
+      whoCanPostMessage: ALL_MANAGERS_CAN_POST
+    # The team also maintains an ad hoc distribution list in Google.
+    members:
+      alice@example.org: OWNER
+      lee@example.org: MEMBER

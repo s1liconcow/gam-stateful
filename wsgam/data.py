@@ -42,16 +42,25 @@ def digest(value):
 
 
 def save(path, value):
-    """Replace a single file atomically, including syncing its directory."""
+    encoded = json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False)
+    write_bytes(path, (encoded + "\n").encode("utf-8"))
+
+
+def write_bytes(path, data, *, replace=True):
+    """Install a whole private file, including syncing its directory."""
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".workspace-")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(value, f, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False)
-            f.write("\n")
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, path)
+        if replace:
+            os.replace(tmp, path)
+        else:
+            # link(2) refuses an existing destination even if created concurrently.
+            os.link(tmp, path)
+            os.unlink(tmp)
         directory = os.open(path.parent, os.O_RDONLY)
         try:
             os.fsync(directory)

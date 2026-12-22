@@ -1,0 +1,12 @@
+groups:
+  ops@example.org:
+    name: Operations
+    settings:
+      allowExternalMembers: false
+      whoCanJoin: INVITED_CAN_JOIN
+    # Keep the on-call roster limited to the people listed below.
+    membership: authoritative
+    members:
+      alice@example.org: OWNER
+      bob@example.org: MEMBER
+      lee@example.org: MANAGER

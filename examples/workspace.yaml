@@ -1,0 +1,37 @@
+version: 1
+customer_id: C01fixture
+
+org_units:
+  /Engineering: {}
+  /Engineering/Security:
+    description: Security engineering
+
+users:
+  alice@example.org:
+    org_unit: /Engineering/Security
+  lee@example.org:
+    given_name: Lee
+    family_name: Chen
+    org_unit: /Engineering/Security
+    suspended: false
+
+groups:
+  ops@example.org:
+    name: Operations
+    settings:
+      allowExternalMembers: false
+      whoCanJoin: INVITED_CAN_JOIN
+    membership: authoritative
+    members:
+      alice@example.org: OWNER
+      bob@example.org: MEMBER
+      lee@example.org: MANAGER
+  security@example.org:
+    name: Security engineering
+    description: Team announcements
+    settings:
+      allowExternalMembers: false
+      whoCanPostMessage: ALL_MANAGERS_CAN_POST
+    members:
+      alice@example.org: OWNER
+      lee@example.org: MEMBER

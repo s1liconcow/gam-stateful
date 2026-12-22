@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from . import __version__, audit, operations
+from .config import DEFAULTS, convert, discover, load_config
 from .data import Error, lock, require, save
 from .engine import drift
 from .gam import GAM
@@ -14,7 +15,7 @@ from .model import KINDS
 
 def options(parser):
     parser.add_argument("--config", type=Path, default=argparse.SUPPRESS,
-                        help="desired JSON file (workspace.json)")
+                        help="desired YAML or JSON file (default workspace.yaml)")
     parser.add_argument("--state", type=Path, default=argparse.SUPPRESS,
                         help="state file (.workspace/state.json beside the config)")
     parser.add_argument("--gam", default=argparse.SUPPRESS, help="GAM executable or path ($GAM)")
@@ -40,6 +41,9 @@ def parser():
     ex.add_argument("--skip-members", action="store_true", help="omit group membership")
     ex.add_argument("--skip-settings", action="store_true", help="omit Groups Settings API fields")
     command("validate", "Check configuration offline")
+    conversion = command("convert", "Convert the local configuration to YAML or JSON offline")
+    conversion.add_argument("-o", "--out", type=Path, required=True,
+                            help="new .yaml, .yml or .json file (never overwritten)")
     plan = command("plan", "Compare desired fields with a fresh GAM inventory")
     plan.add_argument("-o", "--out", type=Path, help="save a reviewed JSON plan")
     plan.add_argument("--detailed-exitcode", action="store_true", help="exit 2 for pending changes")
@@ -67,8 +71,20 @@ def parser():
     return p
 
 
-def pretty(value):
-    return json.dumps(value, ensure_ascii=True, sort_keys=True)
+def print_fields(before, after, path=""):
+    """Keep one changed field per line, even for nested group settings."""
+    if isinstance(before, dict) or isinstance(after, dict):
+        old, new = before or {}, after or {}
+        for key in sorted(old.keys() | new.keys()):
+            print_fields(old.get(key), new.get(key), f"{path}.{key}" if path else key)
+        return
+    label = path or "value"
+    if before is None:
+        print(f"    + {label} = {json.dumps(after)}")
+    elif after is None:
+        print(f"    - {label} = {json.dumps(before)}")
+    else:
+        print(f"    {label} = {json.dumps(before)} -> {json.dumps(after)}")
 
 
 def print_diff(data, title):
@@ -80,10 +96,10 @@ def print_diff(data, title):
             target += " / " + c["member"]
         risk = " [destructive]" if c.get("destructive") else ""
         print(f"  {c['action']:10} {kind:10} {target}{risk}")
-        print(f"    {pretty(c['before'])} -> {pretty(c['after'])}")
+        print_fields(c["before"], c["after"], "role" if "member" in c else "")
     for k in ("adopt", "release"):
-        if data.get(k):
-            print(f"  State - {k} " + ", ".join(data[k]))
+        for resource in data.get(k, []):
+            print(f"  State - {k} " + resource.replace("org_units//", "org_units/", 1))
     for reason in data.get("blocked", []):
         print(f"  BLOCKED   {reason}")
     count = len(data["changes"])
@@ -106,6 +122,8 @@ def display(cmd, data):
         print(f"Verified {n} remote change{'s' if n != 1 else ''}. State #{data['serial']}.")
     elif cmd == "validate":
         print(f"Valid config for {data['customer_id']}.")
+    elif cmd == "convert":
+        print(f"Wrote {data['config']} for {data['customer_id']}.")
     elif cmd == "export":
         print(f"Imported {data['customer_id']} into {data['config']} and {data['state']}")
         print("   ".join(f"{n} {k}" for k, n in data["counts"].items()))
@@ -113,13 +131,16 @@ def display(cmd, data):
 
 def execute(args):
     cmd = args.cmd
+    if cmd == "convert":
+        require(args.out.resolve() != args.state.resolve(), "Config output cannot be the state file")
+        return convert(args.config, args.out), 0
     if cmd == "validate":
-        cfg = operations.load_config(args.config)
+        cfg = load_config(args.config)
         return {"valid": True, "customer_id": cfg["customer_id"]}, 0
     if cmd == "audit":
         customer = None
         if args.config.exists() or args.explicit_config:
-            customer = operations.load_config(args.config)["customer_id"]
+            customer = load_config(args.config)["customer_id"]
         if args.state.exists() or args.explicit_state:
             state = operations.load_state(args.state)
             require(state, f"Missing state file {args.state}")
@@ -158,12 +179,13 @@ def main(argv=None):
     args = parser().parse_args(argv)
     args.explicit_config = hasattr(args, "config")
     args.explicit_state = hasattr(args, "state")
-    args.config = getattr(args, "config", Path("workspace.json"))
-    args.state = getattr(args, "state", args.config.parent / ".workspace/state.json")
     args.gam = getattr(args, "gam", os.environ.get("GAM", "gam"))
     args.json = getattr(args, "json", False)
     mask = os.umask(0o077)
     try:
+        if not args.explicit_config:
+            args.config = DEFAULTS[0] if args.cmd == "drift" else discover()
+        args.state = getattr(args, "state", args.config.parent / ".workspace/state.json")
         data, code = execute(args)
         if args.json:
             print(json.dumps(data, sort_keys=True))

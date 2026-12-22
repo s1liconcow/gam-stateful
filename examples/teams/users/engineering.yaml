@@ -1,0 +1,8 @@
+users:
+  alice@example.org:
+    org_unit: /Engineering/Security
+  lee@example.org:
+    given_name: Lee
+    family_name: Chen
+    org_unit: /Engineering/Security
+    suspended: false

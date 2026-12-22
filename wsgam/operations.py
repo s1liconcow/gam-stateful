@@ -3,18 +3,14 @@ import sys
 import time
 from pathlib import Path
 
-from .data import Error, digest, read, require, save
+from .config import DEFAULTS, load_config, render
+from .data import Error, digest, read, require, save, write_bytes
 from .engine import build_plan, snapshot, validate_state
 from .gam import IncompleteMembership
-from .model import validate
 
 
 def load_state(path):
     return validate_state(read(path)) if path.exists() else None
-
-
-def load_config(path):
-    return validate(read(path))
 
 
 def check_paths(args):
@@ -23,10 +19,13 @@ def check_paths(args):
     args.journal = Path(str(state) + ".journal")
     paths = [args.config, state, args.lock, args.journal,
              Path(str(state) + ".bak"), Path(str(args.config) + ".bak")]
+    for key in ("out", "plan_file"):
+        if getattr(args, key, None):
+            paths.append(getattr(args, key))
     if getattr(args, "out", None):
-        paths.append(args.out)
-    if getattr(args, "plan_file", None):
-        paths.append(args.plan_file)
+        defaults = {args.config.parent.resolve() / name for name in DEFAULTS}
+        require(args.out.resolve() not in defaults, "Plan output cannot replace a configuration file")
+    args.reserved = paths[1:]
     require(len({p.resolve() for p in paths}) == len(paths),
             "Config, plan, state, journal, backups and lock must use separate files")
     for p in paths:
@@ -37,20 +36,22 @@ def export(args, gam):
     for path in (args.config, args.state):
         require(args.force or not path.exists(), f"{path} already exists. Use --force to re-import.")
     old = load_state(args.state)
+    previous = load_config(args.config, allow_includes=False) if args.config.exists() else None
     inventory = gam.read(kinds=args.resources, skip_members=args.skip_members,
                          skip_settings=args.skip_settings)
     cfg = inventory.config
     if old:
         require(old["managed"]["customer_id"] == cfg["customer_id"],
                 "Refusing to replace another customer's state")
-    if args.config.exists():
-        require(load_config(args.config)["customer_id"] == cfg["customer_id"],
+    if previous:
+        require(previous["customer_id"] == cfg["customer_id"],
                 "Refusing to replace another customer's configuration")
     state = snapshot(cfg, inventory, old)
+    output = render(cfg, args.config)
     for path in (args.config, args.state):
         if path.exists():
-            save(Path(str(path) + ".bak"), read(path))
-    save(args.config, cfg)
+            write_bytes(Path(str(path) + ".bak"), path.read_bytes())
+    write_bytes(args.config, output, replace=args.force)
     save(args.state, state)
     return {"customer_id": cfg["customer_id"], "config": str(args.config),
             "state": str(args.state), "serial": state["serial"],
@@ -58,7 +59,7 @@ def export(args, gam):
 
 
 def prepare(args, gam):
-    config = load_config(args.config)
+    config = load_config(args.config, reserved=args.reserved)
     state = load_state(args.state)
     if state:
         require(state["managed"]["customer_id"] == config["customer_id"],
@@ -131,7 +132,7 @@ def apply(args, gam, prepared, show):
             record.pop("current", None)
             save(args.journal, record)
             live = confirm_remaining(gam, config, state, [], args.verify_retries)
-        require(digest(load_config(args.config)) == plan["desired_hash"]
+        require(digest(load_config(args.config, reserved=args.reserved)) == plan["desired_hash"]
                 and digest(load_state(args.state)) == plan["state_hash"],
                 "Config or state changed during apply.")
         new_state = snapshot(config, live, state)

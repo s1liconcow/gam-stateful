@@ -1,0 +1,13 @@
+version: 1
+customer_id: C01fixture
+
+# Each file owns a disjoint set of resources.
+include:
+  - users/engineering.yaml
+  - groups/operations.yaml
+  - groups/security.yaml
+
+org_units:
+  /Engineering: {}
+  /Engineering/Security:
+    description: Security engineering

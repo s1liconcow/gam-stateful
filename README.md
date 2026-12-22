@@ -2,30 +2,49 @@
 
 A small, stateful Google Workspace CLI for macOS and Linux. Review a directory change as a diff, approve it, and check whether administrators changed managed fields outside Git. GAM 7 handles Google API access. CISA's ScubaGoggles handles security assessments.
 
-The CLI uses Python 3.10+ and the standard library. It needs no server, Terraform provider or database. The initial release manages organizational units, users, groups, selected group settings and direct memberships.
+Write resources in YAML, in a single file or split across teams. The CLI manages organizational units, users, groups, selected group settings and direct memberships. Existing JSON configurations still work. State, saved plans and machine output stay in JSON.
 
-## Try it offline
+~~~yaml
+version: 1
+customer_id: C01fixture
 
-Run this from the extracted source directory with Python 3.10 or later.
+groups:
+  security@example.org:
+    name: Security engineering
+    settings:
+      allowExternalMembers: false
+      whoCanJoin: INVITED_CAN_JOIN
+    # Keep access limited to the reviewed roster.
+    membership: authoritative
+    members:
+      alice@example.org: OWNER
+      lee@example.org: MEMBER
+~~~
+
+[Single-file example](examples/workspace.yaml) · [Team files](examples/teams/workspace.yaml) · [Convert a JSON config](#convert-a-json-config)
+
+## Install and try it offline
+
+Use Python 3.10 or newer. From a checkout, install into a virtual environment.
 
 ~~~sh
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install .
+workspace --version
 python3 scripts/demo.py
 ~~~
 
-The demo uses a temporary directory and a local executable that emulates GAM. It imports a directory, applies eight changes, injects an out-of-band policy change, detects and repairs drift, and gates a synthetic audit. It makes no network requests.
+The demo uses a temporary directory and a local executable that emulates GAM. It imports a directory, applies eight changes, injects an out-of-band policy change, detects and repairs drift, and gates a synthetic audit. The demo makes no network requests.
 
-## Install
-
-The release includes a standalone Python zipapp. From the directory containing it, run the following.
+For a portable executable, run `python3 scripts/build.py` after installation. The resulting zipapp contains the Python implementation of PyYAML and its license. The target machine needs Python but no installed Python packages.
 
 ~~~sh
 mkdir -p "$HOME/.local/bin"
-install -m 755 workspace.pyz "$HOME/.local/bin/workspace"
+install -m 755 dist/workspace.pyz "$HOME/.local/bin/workspace"
 export PATH="$HOME/.local/bin:$PATH"
 workspace --version
 ~~~
-
-From a checkout, run `./bin/workspace` directly, install with `python3 -m pip install .`, or build the zipapp with `python3 scripts/build.py`. To preserve the local Git history from the release archive, run `git clone workspace.bundle workspace-repo`.
 
 ## First import
 
@@ -45,8 +64,9 @@ The first plan should be empty. Review the exported data and decide which fields
 
 | Command | Behavior |
 | --- | --- |
-| `workspace export` | Read live objects into `workspace.json` and establish a baseline in `.workspace/state.json`. Existing files require `--force`, which backs them up and resets the baseline. |
+| `workspace export` | Read live objects into `workspace.yaml` by default and establish a baseline in `.workspace/state.json`. Existing files require `--force`, which backs them up and resets the baseline. |
 | `workspace validate` | Check the desired file offline, including duplicate keys, field names, value types, nested group cycles and references to retiring objects. |
+| `workspace convert -o new.yaml` | Translate the local desired resources offline. Writes a new file and leaves state unchanged. |
 | `workspace plan -o review.wsplan` | Refresh live data and show proposed writes, changes in management scope and blockers. The saved plan is optional. |
 | `workspace apply review.wsplan` | Refresh the plan, check it against the reviewed file, request confirmation, perform the writes, then verify convergence. Plain `workspace apply` reviews a fresh plan interactively. |
 | `workspace drift` | Compare Google with the last committed baseline even if the working config is edited or invalid. Add `--include-unmanaged` to flag new top-level objects in tracked resource classes. |
@@ -56,37 +76,57 @@ Use `--config PATH`, `--state PATH`, `--gam PATH` and `--json` before or after a
 
 For a narrower first import use `workspace export --resources groups --skip-members --skip-settings`. Valid resources are `org_units`, `users` and `groups`. If you lack Groups Settings API access, omit settings. Membership import requires named USER or GROUP principals, complete direct counts and one role per address. For groups containing a CUSTOMER principal, use `--skip-members` and add member management only to supported groups. GAM warnings, inconsistent counts and malformed rows stop the import.
 
+## Convert a JSON config
+
+The CLI automatically discovers `workspace.yaml`, `workspace.yml` or `workspace.json`. In a fresh directory the first export creates `workspace.yaml`. To request JSON explicitly, use `workspace export --config workspace.json`. If several default files exist, specify `--config` to identify the intended one. Drift still reads the committed baseline independently of the working configuration.
+
+Convert a local JSON file without fetching live data or changing your baseline. Use a fresh output name.
+
+~~~sh
+workspace convert --config workspace.json -o workspace.yaml
+workspace validate --config workspace.yaml
+workspace plan --config workspace.yaml
+~~~
+
+After review, keep a single default config filename or continue specifying `--config`. Conversion uses the same parsed values as the planner. Formatting, comments and file boundaries do not change a reviewed plan. A change to any managed value invalidates it. Use `workspace convert --config workspace.yaml -o combined.json` for a flattened JSON copy.
+
+## Split resources by team
+
+A root YAML file can list additional YAML files relative to its directory. For example, this is a shortened version of [the team example](examples/teams/workspace.yaml).
+
+~~~yaml
+version: 1
+customer_id: C01fixture
+include:
+  - users/engineering.yaml
+  - groups/security.yaml
+
+org_units:
+  /Engineering: {}
+  /Engineering/Security:
+    description: Security engineering
+~~~
+
+The [group file](examples/teams/groups/security.yaml) contains ordinary resource maps.
+
+~~~yaml
+groups:
+  security@example.org:
+    name: Security engineering
+    settings:
+      allowExternalMembers: false
+    members:
+      alice@example.org: OWNER
+      lee@example.org: MEMBER
+~~~
+
+Only the root declares `version`, `customer_id` and `include`. Included files may contain `org_units`, `users` and `groups`. Each resource is declared once. The CLI checks references and nested group cycles across the combined configuration. Duplicate definitions fail with the conflicting filenames. Paths must stay under the root directory, with no symlinks, parent traversal, glob expansion or nested includes.
+
+Use `true` and `false` for boolean values. Names such as `On` and `No` stay strings. Quote strings that resemble numbers or contain a colon followed by a space. The YAML reader rejects duplicate keys, tags, anchors, aliases, merge keys and multiple documents. Export writes one deterministic file. A forced export keeps the previous file byte for byte in its `.bak` copy, including comments. For a split configuration, export into a separate directory and review the changes there.
+
 ## Declare what you own
 
-A minimal desired file can manage a subset of an existing directory. Use the value printed by `gam info customerid`. The complete editable example is in [examples/workspace.json](examples/workspace.json).
-
-~~~json
-{
-  "version": 1,
-  "customer_id": "C01fixture",
-  "org_units": {
-    "/Engineering": {},
-    "/Engineering/Security": {"description": "Security engineering"}
-  },
-  "users": {
-    "alice@example.org": {"org_unit": "/Engineering/Security"}
-  },
-  "groups": {
-    "ops@example.org": {
-      "name": "Operations",
-      "settings": {
-        "allowExternalMembers": false,
-        "whoCanJoin": "INVITED_CAN_JOIN"
-      },
-      "membership": "authoritative",
-      "members": {
-        "alice@example.org": "OWNER",
-        "bob@example.org": "MEMBER"
-      }
-    }
-  }
-}
-~~~
+Use the customer ID printed by `gam info customerid`. See the [complete YAML example](examples/workspace.yaml) for a directory with all three resource types.
 
 Use lowercase email keys and absolute OU paths. A declared object is created if missing on first adoption. Existing objects are compared only on specified fields. Omitting an object releases it from management on the next successful apply. The plan also reports fields being released. A missing previously tracked object or a different Google ID at an existing address blocks application until you reconcile the identity.
 
@@ -99,7 +139,7 @@ Use lowercase email keys and absolute OU paths. A declared object is created if 
 
 **Review membership mode before your first apply.** An export sets `membership` to `authoritative`. The declared roster is exact, so a manual grant produces drift and a proposed removal. A hand-written `members` map defaults to `additive`, which reconciles the listed roles and leaves other principals alone. Omit both keys to leave membership unmanaged.
 
-**Deletion is explicit.** Replace a previously tracked group or OU's entire spec with `{"state": "absent"}`. Review the plan and use `--allow-destructive` for deletions, suspensions, member removals or demotions. Deleting a group affects its entire roster. The CLI never deletes users. Use suspension for offboarding. It blocks removal or demotion of the last existing group owner during membership reconciliation and verifies earlier grants before proceeding with revocations.
+**Deletion is explicit.** Replace a previously tracked group or OU's entire spec with `state: absent`. Review the plan and use `--allow-destructive` for deletions, suspensions, member removals or demotions. Deleting a group affects its entire roster. The CLI never deletes users. Use suspension for offboarding. It blocks removal or demotion of the last existing group owner during membership reconciliation and verifies earlier grants before proceeding with revocations.
 
 ## Review and apply
 
@@ -151,4 +191,4 @@ The default `--fail-on fail` returns 2 for failed controls. `warning` includes w
 make check
 ~~~
 
-The check builds the executable, runs the unit and subprocess integration tests against it and exercises the demo. The suite enumerates 8,192 three-person membership transitions and simulates stale approvals, silent writes, lost replies, lock contention and atomic file replacement failure. It uses synthetic providers. Confirm real GAM conventions and ScubaGoggles permissions in a test tenant before production rollout.
+After installing the project, the check builds the executable, runs the unit and subprocess integration tests against it and exercises the demo. The suite enumerates 8,192 three-person membership transitions and simulates stale approvals, silent writes, lost replies, lock contention and atomic file replacement failure. It uses synthetic providers. Confirm real GAM conventions and ScubaGoggles permissions in a test tenant before production rollout.

@@ -13,7 +13,7 @@ BIN = Path(os.environ.get("WORKSPACE_BIN", ROOT / "bin/workspace")).resolve()
 ALICE, BOB, OPS = ("alice@example.org", "bob@example.org", "ops@example.org")
 
 
-class Workflow(unittest.TestCase):
+class CLIFixture(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -46,6 +46,14 @@ class Workflow(unittest.TestCase):
 
     def apply(self, *argv, **opts):
         return self.cmd("apply", "--yes", "--verify-retries", "0", *argv, **opts)
+
+
+class Workflow(CLIFixture):
+    def cmd(self, *argv, **options):
+        # Keep the original suite exercising legacy JSON imports and auto-discovery.
+        if argv[0] == "export" and "--config" not in argv:
+            argv = (*argv, "--config", "workspace.json")
+        return super().cmd(*argv, **options)
 
     def roster(self, data):
         return data["groups"][OPS]["members"]
