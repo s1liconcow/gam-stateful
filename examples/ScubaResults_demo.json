@@ -1,0 +1,24 @@
+{
+  "MetaData": {
+    "TenantId": "C01fixture",
+    "Tool": "ScubaGoggles",
+    "ToolVersion": "synthetic-demo",
+    "ProductSuite": "Google Workspace"
+  },
+  "Summary": {
+    "groups": {"Passes": 1, "Warnings": 0, "Failures": 1, "Manual": 0, "Errors": 0}
+  },
+  "Results": {
+    "groups": [
+      {
+        "GroupName": "Illustrative controls",
+        "Controls": [
+          {"Control ID": "GWS.DEMO.1.1v1", "Criticality": "Shall", "Result": "Pass",
+           "Requirement": "Example passing control"},
+          {"Control ID": "GWS.DEMO.1.2v1", "Criticality": "Shall", "Result": "Fail",
+           "Requirement": "Example failing control"}
+        ]
+      }
+    ]
+  }
+}
